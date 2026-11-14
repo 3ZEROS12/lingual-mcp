@@ -1,0 +1,66 @@
+{
+  "name": "lingual-mcp",
+  "version": "0.1.0",
+  "description": "Universal Model Context Protocol (MCP) server for pi-lingual — bring 0ms dual-register phrasing, intent compilation, and code-token-safe prompt templates to Claude Code, Cursor, Windsurf, Cline, and any MCP client.",
+  "type": "module",
+  "main": "dist/index.js",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
+  "bin": {
+    "lingual-mcp": "bin/lingual-mcp.js"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --clean --no-splitting",
+    "typecheck": "tsc --noEmit",
+    "pretest": "npm run build",
+    "test": "npx tsx --test tests/**/*.test.ts",
+    "check": "npm run typecheck && npm test"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "prompt-optimizer",
+    "bilingual",
+    "pi-lingual",
+    "claude-code",
+    "cursor",
+    "windsurf",
+    "developer-tools"
+  ],
+  "author": "Jason Song",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/3ZEROS12/lingual-mcp.git"
+  },
+  "homepage": "https://github.com/3ZEROS12/lingual-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/3ZEROS12/lingual-mcp/issues"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "pi-lingual": "^0.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.2",
+    "tsup": "^8.5.1",
+    "tsx": "^4.23.15",
+    "typescript": "^5.8.2"
+  }
+}
