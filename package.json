@@ -26,11 +26,12 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "build": "tsup src/index.ts --format esm,cjs --dts --clean --no-splitting",
+    "build": "tsup src/index.ts --format esm,cjs --dts --clean --no-splitting --shims",
     "typecheck": "tsc --noEmit",
     "pretest": "npm run build",
     "test": "npx tsx --test tests/**/*.test.ts",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "prepack": "npm run build"
   },
   "keywords": [
     "mcp",
