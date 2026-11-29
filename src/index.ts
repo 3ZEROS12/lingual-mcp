@@ -95,9 +95,9 @@ export function createLingualMcpServer(): Server {
               },
               loadout: {
                 type: "string",
-                enum: ["spec", "commit", "oss", "yap", "live-flow"],
+                enum: ["spec", "commit", "oss", "yap", "direct"],
                 description:
-                  "Tactical loadout preset: 'spec' (structured engineering specification), 'commit' (conventional commit <=72 chars), 'oss' (maintainer peer issue/PR feedback), 'yap' (high-density tech post for X/HN), 'live-flow' (patch typos & prepositions while keeping raw tone). Default: 'spec'.",
+                  "Preset loadout: 'spec' (structured engineering specification), 'commit' (conventional commit <=72 chars), 'oss' (maintainer peer issue/PR feedback), 'yap' (high-density tech post for X/HN), 'direct' (rewrite into clean technical English, keeping code blocks and stack traces intact). Default: 'spec'.",
                 default: "spec",
               },
               sourceLang: {
@@ -146,7 +146,7 @@ export function createLingualMcpServer(): Server {
             properties: {
               loadout: {
                 type: "string",
-                enum: ["spec", "commit", "oss", "yap", "live-flow", "companion"],
+                enum: ["spec", "commit", "oss", "yap", "direct", "companion"],
                 description: "Target mode or loadout.",
                 default: "spec",
               },
@@ -256,7 +256,7 @@ export function createLingualMcpServer(): Server {
                   status: "success",
                   loadout: loadoutId,
                   transformed: finalTransformed,
-                  meaning: primary.meaning,
+                  explanation: primary.explanation,
                   vocab: primary.vocab,
                   sourceText: text,
                 },
@@ -291,7 +291,7 @@ export function createLingualMcpServer(): Server {
                   status: "unconfigured_zero_key_fallback",
                   message:
                     "No external LLM credentials configured (set LINGUAL_ENDPOINT / OPENAI_BASE_URL and LINGUAL_API_KEY / OPENAI_API_KEY). Use compiledSystemPrompt in your host agent.",
-                  compiledSystemPrompt: buildSystemPrompt(sourceLang, targetLang, false),
+                  compiledSystemPrompt: buildSystemPrompt(sourceLang, targetLang),
                   sourceText: text,
                 },
                 null,
@@ -338,12 +338,11 @@ export function createLingualMcpServer(): Server {
                 {
                   status: "success",
                   spoken: result.spoken,
-                  spokenMeaning: result.spokenMeaning,
+                  nativeSpoken: result.nativeSpoken,
                   written: result.written,
-                  writtenMeaning: result.writtenMeaning,
+                  nativeWritten: result.nativeWritten,
                   vocab: result.vocab,
-                  summary: result.summary,
-                  sourceText: result.sourceText,
+                  sourceText: result.original,
                 },
                 null,
                 2
@@ -366,7 +365,7 @@ export function createLingualMcpServer(): Server {
 
       if (loadoutId === "companion") {
         return {
-          content: [{ type: "text", text: buildSystemPrompt(sourceLang, targetLang, false) }],
+          content: [{ type: "text", text: buildSystemPrompt(sourceLang, targetLang) }],
         };
       }
 

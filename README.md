@@ -31,7 +31,7 @@ npm install && npm run check   # typecheck + MCP protocol tests
 
 | Kind | Name | Arguments | Purpose |
 | :--- | :--- | :--- | :--- |
-| tool | `lingual_transform_spec` | `text`, `loadout` (`spec` / `commit` / `oss` / `yap` / `live-flow`), `sourceLang?`, `targetLang?` | Turns messy native-language thought into a structured spec, a Conventional Commit, maintainer peer comms, a dense tech post, or a typo-only live-flow fix, leaving code blocks and stack traces untouched. |
+| tool | `lingual_transform_spec` | `text`, `loadout` (`spec` / `commit` / `oss` / `yap` / `direct`), `sourceLang?`, `targetLang?` | Turns messy native-language thought into a structured spec, a Conventional Commit, maintainer peer comms, a dense tech post, or a direct technical-English rewrite, leaving code blocks and stack traces untouched. |
 | tool | `lingual_bilingual_companion` | `text`, `sourceLang?`, `targetLang?` | Dual-register phrasing (spoken vs. written), native nuance, and key vocabulary callouts. |
 | tool | `lingual_prompt_template` | `loadout`, `sourceLang?`, `targetLang?` | Zero-key mode: returns the compiled system prompt and few-shot rules for a loadout so the host agent executes it with its own model. |
 | prompt | `spec_prompt` | `raw_idea`, `source_lang?`, `target_lang?` | Reusable prompt that structures a raw idea into a specification. |

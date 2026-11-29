@@ -26,6 +26,23 @@ test("MCP: lists tools and prompts through real InMemoryTransport", async () => 
     const promptsRes = await client.listPrompts();
     const promptNames = promptsRes.prompts.map((p) => p.name);
     assert.deepEqual(promptNames.sort(), ["conventional_commit", "spec_prompt"]);
+
+    const transformTool = toolsRes.tools.find((t) => t.name === "lingual_transform_spec");
+    assert.ok(transformTool);
+    const loadoutProp = transformTool.inputSchema.properties?.loadout;
+    assert.ok(loadoutProp);
+    const loadoutEnum: unknown = "enum" in loadoutProp ? loadoutProp.enum : undefined;
+    assert.ok(Array.isArray(loadoutEnum));
+    assert.ok(loadoutEnum.includes("direct"));
+    assert.ok(!loadoutEnum.includes("live-flow"));
+
+    const templateTool = toolsRes.tools.find((t) => t.name === "lingual_prompt_template");
+    assert.ok(templateTool);
+    const templateProp = templateTool.inputSchema.properties?.loadout;
+    assert.ok(templateProp);
+    const templateEnum: unknown = "enum" in templateProp ? templateProp.enum : undefined;
+    assert.ok(Array.isArray(templateEnum));
+    assert.ok(templateEnum.includes("direct"));
   } finally {
     await client.close();
     await server.close();
