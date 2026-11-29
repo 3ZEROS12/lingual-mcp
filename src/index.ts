@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -7,19 +8,33 @@ import {
   GetPromptRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import {
-  translatePrompt,
+  translateCore,
   executeModeRunner,
   compileModeSystemPrompt,
   loadUserLingualConfig,
   getPresetLoadout,
-  buildSystemPrompt,
   sanitizePromptForTranslation,
   ensureCodeTokensPreserved,
   detectScriptLanguage,
+  type CustomModeConfig,
   type LingualConfig,
+  type PromptSlotConfig,
+  type ReasoningEffort,
 } from "pi-lingual/core";
 
-const PKG_VERSION = "0.1.0";
+const require = createRequire(import.meta.url);
+// CJS JSON module: the shape is the package manifest this file ships in.
+const manifest = require("../package.json") as { version?: string };
+/** Report the manifest version so the protocol handshake never drifts from the package. */
+const PKG_VERSION = typeof manifest.version === "string" ? manifest.version : "0.0.0";
+
+const REASONING_LEVELS: readonly ReasoningEffort[] = ["off", "minimal", "low", "medium", "high"];
+const PRESET_IDS = ["spec", "commit", "oss", "yap", "direct"] as const;
+
+export interface McpServerOptions {
+  /** Replaces the on-disk `lingual.json` snapshot; tests and embedders pin their own config. */
+  diskConfig?: Partial<LingualConfig>;
+}
 
 export interface ResolvedMcpLlmConfig {
   configured: boolean;
@@ -65,7 +80,51 @@ export function resolveMcpLlmConfig(
   };
 }
 
-export function createLingualMcpServer(): Server {
+export function normalizeReasoningArg(raw: unknown): ReasoningEffort | undefined {
+  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return (REASONING_LEVELS as readonly string[]).includes(value) ? (value as ReasoningEffort) : undefined;
+}
+
+/** Resolves a preset, a factory mode, or a user mode declared in `lingual.json`. */
+export function resolveMode(
+  id: string,
+  sourceLang: string,
+  explainLang: string,
+  custom?: CustomModeConfig[]
+): CustomModeConfig | null {
+  const wanted = (id || "").trim().toLowerCase();
+  if (!wanted) return null;
+  const userMode = (custom || []).find((mode) => mode.id.toLowerCase() === wanted && mode.enabled !== false);
+  if (userMode) return userMode;
+  return getPresetLoadout(wanted, sourceLang, explainLang);
+}
+
+export function stripVocabSlots(slots?: PromptSlotConfig[]): PromptSlotConfig[] | undefined {
+  return slots ? slots.filter((slot) => slot.role !== "vocab") : slots;
+}
+
+/** An explicit request-level reasoning level wins over the level a mode pins. */
+export function applyModeOverrides(
+  mode: CustomModeConfig,
+  options: { reasoning?: ReasoningEffort; includeVocab?: boolean }
+): CustomModeConfig {
+  const next: CustomModeConfig = { ...mode };
+  if (options.reasoning) next.reasoning = options.reasoning;
+  if (options.includeVocab === false) {
+    next.vocab = false;
+    next.slots = stripVocabSlots(next.slots);
+  }
+  return next;
+}
+
+function modeIds(disk: Partial<LingualConfig>, extra: readonly string[] = []): string[] {
+  const custom = (disk.modes || []).filter((mode) => mode.enabled !== false).map((mode) => mode.id);
+  return Array.from(new Set<string>([...extra, ...PRESET_IDS, ...custom]));
+}
+
+export function createLingualMcpServer(options: McpServerOptions = {}): Server {
+  const readDisk = (): Partial<LingualConfig> => options.diskConfig ?? loadUserLingualConfig();
+
   const server = new Server(
     {
       name: "lingual-mcp",
@@ -80,12 +139,15 @@ export function createLingualMcpServer(): Server {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => {
+    const disk = readDisk();
+    const transformIds = modeIds(disk);
+    const templateIds = modeIds(disk, ["companion"]);
     return {
       tools: [
         {
           name: "lingual_transform_spec",
           description:
-            "Transform messy native-language thoughts or instructions into crisp, structured engineering specifications, conventional commits, or OSS maintainer peer comms while keeping code blocks & stack traces 100% untouched.",
+            "Transform messy native-language thoughts or instructions into crisp, structured engineering specifications, conventional commits, or OSS maintainer peer comms while keeping code blocks & stack traces 100% untouched. Accepts any preset id or a mode id declared in ~/.pi/agent/lingual.json.",
           inputSchema: {
             type: "object",
             properties: {
@@ -95,9 +157,9 @@ export function createLingualMcpServer(): Server {
               },
               loadout: {
                 type: "string",
-                enum: ["spec", "commit", "oss", "yap", "direct"],
+                enum: transformIds,
                 description:
-                  "Preset loadout: 'spec' (structured engineering specification), 'commit' (conventional commit <=72 chars), 'oss' (maintainer peer issue/PR feedback), 'yap' (high-density tech post for X/HN), 'direct' (rewrite into clean technical English, keeping code blocks and stack traces intact). Default: 'spec'.",
+                  "Preset loadout: 'spec' (structured engineering specification), 'commit' (conventional commit <=72 chars), 'oss' (maintainer peer issue/PR feedback), 'yap' (high-density tech post for X/HN), 'direct' (clean technical English, code blocks and stack traces intact), or any custom mode id from lingual.json. Default: 'spec'.",
                 default: "spec",
               },
               sourceLang: {
@@ -108,6 +170,22 @@ export function createLingualMcpServer(): Server {
                 type: "string",
                 description: "Target language code (e.g. 'en', 'ja', 'zh'). Default: 'en'.",
                 default: "en",
+              },
+              reasoning: {
+                type: "string",
+                enum: REASONING_LEVELS,
+                description:
+                  "Thinking effort for this call. Overrides the mode's pinned level (spec pins 'low', the rest pin 'off').",
+              },
+              context: {
+                type: "string",
+                description:
+                  "Extra context for context-aware modes, such as a staged git diff for 'commit' or the previous agent turn.",
+              },
+              includeVocab: {
+                type: "boolean",
+                description: "Set false to drop the vocabulary slot from the prompt and the response. Default: true.",
+                default: true,
               },
             },
             required: ["text"],
@@ -133,6 +211,16 @@ export function createLingualMcpServer(): Server {
                 description: "Target language code (e.g. 'en', 'ja'). Default: 'en'.",
                 default: "en",
               },
+              reasoning: {
+                type: "string",
+                enum: REASONING_LEVELS,
+                description: "Thinking effort for this call. Defaults to the companion mode's level ('off').",
+              },
+              includeVocab: {
+                type: "boolean",
+                description: "Set false to drop the vocabulary slot from the prompt and the response. Default: true.",
+                default: true,
+              },
             },
             required: ["text"],
           },
@@ -140,14 +228,14 @@ export function createLingualMcpServer(): Server {
         {
           name: "lingual_prompt_template",
           description:
-            "Zero-key mode: extract the exact compiled system prompt and few-shot rules for any Lingual mode so the host agent can execute it directly without external API credentials.",
+            "Zero-key mode: extract the exact compiled system prompt and few-shot rules for any Lingual mode so the host agent can execute it directly without external API credentials. Custom modes from lingual.json are accepted.",
           inputSchema: {
             type: "object",
             properties: {
               loadout: {
                 type: "string",
-                enum: ["spec", "commit", "oss", "yap", "direct", "companion"],
-                description: "Target mode or loadout.",
+                enum: templateIds,
+                description: "Target mode or loadout id: any preset, 'companion', or a custom mode id from lingual.json.",
                 default: "spec",
               },
               sourceLang: {
@@ -160,6 +248,11 @@ export function createLingualMcpServer(): Server {
                 description: "Target language code (e.g. 'en', 'ja'). Default: 'en'.",
                 default: "en",
               },
+              includeVocab: {
+                type: "boolean",
+                description: "Set false to drop the vocabulary slot from the compiled prompt. Default: true.",
+                default: true,
+              },
             },
             required: ["loadout"],
           },
@@ -170,8 +263,8 @@ export function createLingualMcpServer(): Server {
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
-    const diskConfig = loadUserLingualConfig();
-    const llm = resolveMcpLlmConfig(diskConfig);
+    const disk = readDisk();
+    const llm = resolveMcpLlmConfig(disk);
 
     if (name === "lingual_transform_spec") {
       const text = String(args?.text || "");
@@ -179,16 +272,26 @@ export function createLingualMcpServer(): Server {
       const targetLang = String(args?.targetLang || "en");
       const sourceLang = args?.sourceLang
         ? String(args.sourceLang)
-        : detectScriptLanguage(text) || diskConfig.sourceLang || "zh";
+        : detectScriptLanguage(text) || disk.sourceLang || "zh";
+      const explainLang = disk.explainLang || sourceLang;
+      const reasoning = normalizeReasoningArg(args?.reasoning);
+      const includeVocab = args?.includeVocab !== false;
+      const context = typeof args?.context === "string" && args.context.trim() ? args.context.trim() : undefined;
 
-      const preset = getPresetLoadout(loadoutId, sourceLang);
-      if (!preset) {
+      const mode = resolveMode(loadoutId, sourceLang, explainLang, disk.modes);
+      if (!mode) {
         return {
           isError: true,
-          content: [{ type: "text", text: `Unknown loadout preset: ${loadoutId}` }],
+          content: [
+            {
+              type: "text",
+              text: `Unknown loadout or mode: ${loadoutId}. Known ids: ${modeIds(disk).join(", ")}`,
+            },
+          ],
         };
       }
 
+      const runMode = applyModeOverrides(mode, { reasoning, includeVocab });
       const sanitized = sanitizePromptForTranslation(text);
       const inputToTransform = sanitized.distilledText || text;
 
@@ -202,9 +305,16 @@ export function createLingualMcpServer(): Server {
                   status: "unconfigured_zero_key_fallback",
                   message:
                     "No external LLM credentials configured (set LINGUAL_ENDPOINT / OPENAI_BASE_URL and LINGUAL_API_KEY / OPENAI_API_KEY, or configure ~/.pi/agent/lingual.json). Use the compiledSystemPrompt below directly in your host agent.",
-                  loadout: loadoutId,
+                  mode: runMode.id,
+                  reasoning: runMode.reasoning ?? "off",
                   distilledInput: inputToTransform,
-                  compiledSystemPrompt: compileModeSystemPrompt(preset, { sourceLang, targetLang }),
+                  compiledSystemPrompt: compileModeSystemPrompt(runMode, {
+                    sourceLang,
+                    targetLang,
+                    explainLang,
+                    globalKillList: disk.globalKillList,
+                    extraContext: context,
+                  }),
                 },
                 null,
                 2
@@ -215,12 +325,16 @@ export function createLingualMcpServer(): Server {
       }
 
       try {
-        const candidates = await executeModeRunner(inputToTransform, preset, {
+        const candidates = await executeModeRunner(inputToTransform, runMode, {
           endpoint: llm.endpoint,
           apiKey: llm.apiKey,
           model: llm.model,
           sourceLang,
           targetLang,
+          explainLang,
+          globalKillList: disk.globalKillList,
+          extraContext: context,
+          reasoning,
         });
 
         if (!candidates || candidates.length === 0) {
@@ -232,6 +346,7 @@ export function createLingualMcpServer(): Server {
                   {
                     status: "fallback",
                     message: "LLM endpoint did not return transformed candidates; returning original input.",
+                    mode: runMode.id,
                     transformed: text,
                   },
                   null,
@@ -254,7 +369,9 @@ export function createLingualMcpServer(): Server {
               text: JSON.stringify(
                 {
                   status: "success",
+                  mode: runMode.id,
                   loadout: loadoutId,
+                  reasoning: runMode.reasoning ?? "off",
                   transformed: finalTransformed,
                   explanation: primary.explanation,
                   vocab: primary.vocab,
@@ -266,10 +383,10 @@ export function createLingualMcpServer(): Server {
             },
           ],
         };
-      } catch (err: any) {
+      } catch (err: unknown) {
         return {
           isError: true,
-          content: [{ type: "text", text: `Transformation failed: ${err?.message || String(err)}` }],
+          content: [{ type: "text", text: `Transformation failed: ${err instanceof Error ? err.message : String(err)}` }],
         };
       }
     }
@@ -279,7 +396,13 @@ export function createLingualMcpServer(): Server {
       const targetLang = String(args?.targetLang || "en");
       const sourceLang = args?.sourceLang
         ? String(args.sourceLang)
-        : detectScriptLanguage(text) || diskConfig.sourceLang || "zh";
+        : detectScriptLanguage(text) || disk.sourceLang || "zh";
+      const explainLang = disk.explainLang || sourceLang;
+      const reasoning = normalizeReasoningArg(args?.reasoning);
+      const includeVocab = args?.includeVocab !== false;
+
+      const companion = resolveMode("companion", sourceLang, explainLang, disk.modes);
+      const runMode = companion ? applyModeOverrides(companion, { reasoning, includeVocab }) : null;
 
       if (!llm.configured) {
         return {
@@ -291,7 +414,12 @@ export function createLingualMcpServer(): Server {
                   status: "unconfigured_zero_key_fallback",
                   message:
                     "No external LLM credentials configured (set LINGUAL_ENDPOINT / OPENAI_BASE_URL and LINGUAL_API_KEY / OPENAI_API_KEY). Use compiledSystemPrompt in your host agent.",
-                  compiledSystemPrompt: buildSystemPrompt(sourceLang, targetLang),
+                  compiledSystemPrompt: compileModeSystemPrompt(runMode ?? {} as CustomModeConfig, {
+                    sourceLang,
+                    targetLang,
+                    explainLang,
+                    globalKillList: disk.globalKillList,
+                  }),
                   sourceText: text,
                 },
                 null,
@@ -303,12 +431,17 @@ export function createLingualMcpServer(): Server {
       }
 
       try {
-        const result = await translatePrompt(text, {
+        const result = await translateCore(text, {
           endpoint: llm.endpoint,
           apiKey: llm.apiKey,
           model: llm.model,
           sourceLang,
           targetLang,
+          explainLang,
+          slots: runMode?.slots,
+          killList: runMode?.killList,
+          globalKillList: disk.globalKillList,
+          reasoning: reasoning ?? runMode?.reasoning,
         });
 
         if (!result) {
@@ -350,10 +483,10 @@ export function createLingualMcpServer(): Server {
             },
           ],
         };
-      } catch (err: any) {
+      } catch (err: unknown) {
         return {
           isError: true,
-          content: [{ type: "text", text: `Companion mapping failed: ${err?.message || String(err)}` }],
+          content: [{ type: "text", text: `Companion mapping failed: ${err instanceof Error ? err.message : String(err)}` }],
         };
       }
     }
@@ -362,23 +495,34 @@ export function createLingualMcpServer(): Server {
       const loadoutId = String(args?.loadout || "spec");
       const sourceLang = String(args?.sourceLang || "zh");
       const targetLang = String(args?.targetLang || "en");
+      const explainLang = disk.explainLang || sourceLang;
+      const includeVocab = args?.includeVocab !== false;
 
-      if (loadoutId === "companion") {
-        return {
-          content: [{ type: "text", text: buildSystemPrompt(sourceLang, targetLang) }],
-        };
-      }
-
-      const preset = getPresetLoadout(loadoutId, sourceLang);
-      if (!preset) {
+      const mode = resolveMode(loadoutId, sourceLang, explainLang, disk.modes);
+      if (!mode) {
         return {
           isError: true,
-          content: [{ type: "text", text: `Unknown loadout preset: ${loadoutId}` }],
+          content: [
+            {
+              type: "text",
+              text: `Unknown loadout or mode: ${loadoutId}. Known ids: ${modeIds(disk, ["companion"]).join(", ")}`,
+            },
+          ],
         };
       }
 
       return {
-        content: [{ type: "text", text: compileModeSystemPrompt(preset, { sourceLang, targetLang }) }],
+        content: [
+          {
+            type: "text",
+            text: compileModeSystemPrompt(applyModeOverrides(mode, { includeVocab }), {
+              sourceLang,
+              targetLang,
+              explainLang,
+              globalKillList: disk.globalKillList,
+            }),
+          },
+        ],
       };
     }
 
@@ -415,12 +559,21 @@ export function createLingualMcpServer(): Server {
 
   server.setRequestHandler(GetPromptRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
-    const sourceLang = args?.source_lang || "zh";
+    const disk = readDisk();
+    const sourceLang = args?.source_lang || disk.sourceLang || "zh";
     const targetLang = args?.target_lang || "en";
+    const explainLang = disk.explainLang || sourceLang;
+    const compile = (modeId: string): string | null => {
+      const mode = resolveMode(modeId, sourceLang, explainLang, disk.modes);
+      return mode
+        ? compileModeSystemPrompt(mode, { sourceLang, targetLang, explainLang, globalKillList: disk.globalKillList })
+        : null;
+    };
 
     if (name === "spec_prompt") {
       const idea = args?.raw_idea || "";
-      const sys = compileModeSystemPrompt(getPresetLoadout("spec", sourceLang)!, { sourceLang, targetLang });
+      const sys = compile("spec");
+      if (!sys) throw new Error("Spec mode is unavailable");
       return {
         description: "Transform idea into an engineering specification",
         messages: [
@@ -430,7 +583,8 @@ export function createLingualMcpServer(): Server {
     }
     if (name === "conventional_commit") {
       const summary = args?.changes_summary || "";
-      const sys = compileModeSystemPrompt(getPresetLoadout("commit", sourceLang)!, { sourceLang, targetLang });
+      const sys = compile("commit");
+      if (!sys) throw new Error("Commit mode is unavailable");
       return {
         description: "Transform change summary into Conventional Commit",
         messages: [

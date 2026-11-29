@@ -1,12 +1,29 @@
 # lingual-mcp
 
-Universal Model Context Protocol (MCP) server powered by [`pi-lingual`](https://github.com/3ZEROS12/pi-lingual) (`pi-lingual/core`).
+Model Context Protocol server for [`pi-lingual`](https://github.com/3ZEROS12/pi-lingual): the same mode engine, reachable from any MCP client.
 
-Works with **Claude Code**, **Claude Desktop**, **Cursor**, **Windsurf**, **Cline**, and any MCP client — with both **Zero-Key Template Mode** (no API key needed) and **Direct Endpoint Mode** (`OPENAI_BASE_URL` / `LINGUAL_ENDPOINT`).
+Works with **Claude Code**, **Claude Desktop**, **Cursor**, **Windsurf**, **Cline**, and anything else that speaks MCP. Two run modes: **template mode** (no API key — the client's own model executes the compiled prompt) and **endpoint mode** (the server calls an OpenAI-compatible endpoint).
 
-## Quick Setup
+## Install
 
-Not published to npm yet, so point the client at this checkout (the built `dist/` is produced by `npm run build`):
+```bash
+npm install -g lingual-mcp     # or: npx -y lingual-mcp
+```
+
+Point the client at it:
+
+```json
+{
+  "mcpServers": {
+    "lingual": {
+      "command": "npx",
+      "args": ["-y", "lingual-mcp"]
+    }
+  }
+}
+```
+
+From a checkout instead:
 
 ```json
 {
@@ -19,30 +36,49 @@ Not published to npm yet, so point the client at this checkout (the built `dist/
 }
 ```
 
-Once the package is on npm, the same entry collapses to `"command": "npx", "args": ["-y", "lingual-mcp"]`.
+## Tools
 
-Verify a local build before wiring it up:
+| Tool | Arguments | Purpose |
+| :--- | :--- | :--- |
+| `lingual_transform_spec` | `text`, `loadout`, `sourceLang?`, `targetLang?`, `reasoning?`, `context?`, `includeVocab?` | Compiles a draft into a preset's product: `spec`, `commit`, `oss`, `yap`, `direct`, or any custom mode id. Code fences and stack traces stay untouched. |
+| `lingual_bilingual_companion` | `text`, `sourceLang?`, `targetLang?`, `reasoning?`, `includeVocab?` | Dual-register phrasing (spoken vs. written), native nuance, and vocabulary callouts, using the companion slots from your `lingual.json`. |
+| `lingual_prompt_template` | `loadout`, `sourceLang?`, `targetLang?`, `includeVocab?` | Returns the compiled system prompt and slot schema so the host agent can run it with its own model. |
 
-```bash
-npm install && npm run check   # typecheck + MCP protocol tests
-```
+Shared argument semantics:
 
-### Tools and Prompts
+- `loadout` accepts the five presets (`spec`, `commit`, `oss`, `yap`, `direct`), `companion` where it applies, and **any mode id declared in `~/.pi/agent/lingual.json`**. Custom ids are resolved at request time and offered in the tool schema.
+- `reasoning` is one of `off`, `minimal`, `low`, `medium`, `high`. An explicit value overrides the level the mode pins (`spec` pins `low`, the rest pin `off`).
+- `context` injects extra material for context-aware modes: a staged diff for `commit`, the previous turn for a review mode.
+- `includeVocab: false` drops the vocabulary slot from both the prompt and the response.
+- `sourceLang` is auto-detected from the script when omitted; `targetLang` defaults to `en`.
 
-| Kind | Name | Arguments | Purpose |
-| :--- | :--- | :--- | :--- |
-| tool | `lingual_transform_spec` | `text`, `loadout` (`spec` / `commit` / `oss` / `yap` / `direct`), `sourceLang?`, `targetLang?` | Turns messy native-language thought into a structured spec, a Conventional Commit, maintainer peer comms, a dense tech post, or a direct technical-English rewrite, leaving code blocks and stack traces untouched. |
-| tool | `lingual_bilingual_companion` | `text`, `sourceLang?`, `targetLang?` | Dual-register phrasing (spoken vs. written), native nuance, and key vocabulary callouts. |
-| tool | `lingual_prompt_template` | `loadout`, `sourceLang?`, `targetLang?` | Zero-key mode: returns the compiled system prompt and few-shot rules for a loadout so the host agent executes it with its own model. |
-| prompt | `spec_prompt` | `raw_idea`, `source_lang?`, `target_lang?` | Reusable prompt that structures a raw idea into a specification. |
-| prompt | `conventional_commit` | `changes_summary`, `source_lang?`, `target_lang?` | Reusable prompt that turns a change summary into a Conventional Commit message. |
+## Prompts
 
-### Optional Environment Variables (for server-side LLM execution)
+| Prompt | Arguments | Purpose |
+| :--- | :--- | :--- |
+| `spec_prompt` | `raw_idea`, `source_lang?`, `target_lang?` | Reusable prompt that structures a raw idea into a specification. |
+| `conventional_commit` | `changes_summary`, `source_lang?`, `target_lang?` | Reusable prompt that turns a change summary into a Conventional Commit. |
+
+Both are compiled through the same mode resolution, so a custom `spec` or `commit` mode in `lingual.json` changes what the prompts emit.
+
+## Endpoint mode
+
+Set any of these to let the server call a model itself:
 
 | Variable | Description |
 | :--- | :--- |
 | `LINGUAL_ENDPOINT` / `OPENAI_BASE_URL` | OpenAI-compatible base URL (e.g. `https://api.openai.com/v1` or `http://127.0.0.1:3425/v1`) |
-| `LINGUAL_API_KEY` / `OPENAI_API_KEY` | API key (loopback endpoints default to `"local"` if omitted) |
-| `LINGUAL_MODEL` / `OPENAI_MODEL` | Model ID (default: `gpt-4o-mini`) |
+| `LINGUAL_API_KEY` / `OPENAI_API_KEY` | API key; loopback endpoints default to `"local"` when omitted |
+| `LINGUAL_MODEL` / `OPENAI_MODEL` | Model id (default: `gpt-4o-mini`) |
 
-If no external credentials are set, `lingual_prompt_template`, MCP `prompts` (`spec_prompt`, `conventional_commit`), and the `unconfigured_zero_key_fallback` mode still work out of the box using your host agent's own LLM.
+`~/.pi/agent/lingual.json` is also read, so `endpoint`, `apiKey`, `model`, `explainLang`, `globalKillList`, and `modes` carry over from your Pi setup.
+
+Without credentials, the transform and companion tools return `unconfigured_zero_key_fallback` with a `compiledSystemPrompt` field; `lingual_prompt_template` and the MCP prompts work with no key at all.
+
+## Notes
+
+- The server reports its `package.json` version in the MCP handshake.
+- Requires `pi-lingual` `^0.9.0` for the core engine.
+- `lingual-mcp` is not a Pi extension: it runs beside your editor's agent, not inside Pi.
+
+MIT © [Jason Song](https://github.com/3ZEROS12)

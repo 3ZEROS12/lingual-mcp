@@ -1,6 +1,6 @@
 {
   "name": "lingual-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Universal Model Context Protocol (MCP) server for pi-lingual — bring 0ms dual-register phrasing, intent compilation, and code-token-safe prompt templates to Claude Code, Cursor, Windsurf, Cline, and any MCP client.",
   "type": "module",
   "main": "dist/index.js",
