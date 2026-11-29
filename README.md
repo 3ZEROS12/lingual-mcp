@@ -13,7 +13,7 @@ Not published to npm yet, so point the client at this checkout (the built `dist/
   "mcpServers": {
     "lingual": {
       "command": "node",
-      "args": ["D:/Workspace/projects/lingual-mcp/bin/lingual-mcp.js"]
+      "args": ["D:/Workspace/projects/active/lingual-mcp/bin/lingual-mcp.js"]
     }
   }
 }
