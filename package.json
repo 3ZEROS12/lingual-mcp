@@ -1,7 +1,7 @@
 {
   "name": "lingual-mcp",
   "version": "0.1.1",
-  "description": "Universal Model Context Protocol (MCP) server for pi-lingual — bring 0ms dual-register phrasing, intent compilation, and code-token-safe prompt templates to Claude Code, Cursor, Windsurf, Cline, and any MCP client.",
+  "description": "Translate and rewrite prompts via Model Context Protocol (MCP) — bilingual companion phrasing, spec/commit prompt presets, and code-safe templates for Claude Code, Cursor, Windsurf, and any MCP client.",
   "type": "module",
   "main": "dist/index.js",
   "module": "dist/index.js",
@@ -10,7 +10,7 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "default": "./dist/index.js"
     }
   },
   "files": [
@@ -26,7 +26,7 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "build": "tsup src/index.ts --format esm,cjs --dts --clean --no-splitting --shims",
+    "build": "tsup src/index.ts --format esm --dts --clean --shims",
     "typecheck": "tsc --noEmit",
     "pretest": "npm run build",
     "test": "npx tsx --test tests/**/*.test.ts",
@@ -35,7 +35,12 @@
   },
   "keywords": [
     "mcp",
+    "mcp-server",
     "model-context-protocol",
+    "translate",
+    "translation",
+    "prompt",
+    "prompt-rewriter",
     "prompt-optimizer",
     "bilingual",
     "pi-lingual",
