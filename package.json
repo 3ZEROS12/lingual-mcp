@@ -1,6 +1,6 @@
 {
   "name": "lingual-mcp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Translate and rewrite prompts via Model Context Protocol (MCP) — bilingual companion phrasing, spec/commit prompt presets, and code-safe templates for Claude Code, Cursor, Windsurf, and any MCP client.",
   "type": "module",
   "main": "dist/index.js",
